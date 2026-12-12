@@ -8,7 +8,6 @@ import (
 const (
 	FirewallRuleGroup = "KokoroBox Application Routing"
 	TCPRelayPort      = 34010
-	UDPRelayPort      = 34011
 )
 
 type firewallController interface {

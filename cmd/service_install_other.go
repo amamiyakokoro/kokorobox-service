@@ -12,6 +12,6 @@ func installServiceRegistration(s kservice.Service) error {
 	return s.Install()
 }
 
-func configureInstalledServiceRecovery() error {
+func configureInstalledService() error {
 	return nil
 }

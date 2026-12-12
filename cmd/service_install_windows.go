@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/amamiyakokoro/kokorobox-service/identity"
+	"github.com/amamiyakokoro/kokorobox-service/log"
 	"github.com/amamiyakokoro/kokorobox-service/processrouter"
 	kservice "github.com/kardianos/service"
 	"golang.org/x/sys/windows"
@@ -195,7 +196,7 @@ func installServiceRegistration(s kservice.Service) error {
 	return nil
 }
 
-func configureInstalledServiceRecovery() error {
+func configureInstalledService() error {
 	manager, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("connect to Service Control Manager: %w", err)
@@ -216,6 +217,11 @@ func configureInstalledServiceRecovery() error {
 	}
 	if err := service.SetRecoveryActions(actions, uint32((24*time.Hour)/time.Second)); err != nil {
 		return fmt.Errorf("configure service recovery actions: %w", err)
+	}
+	// An idle router won't reconcile on startup. Retry failed cleanup during
+	// routing setup instead of rolling back an otherwise usable service.
+	if err := processrouter.RemoveLegacyUDPFirewallRule(); err != nil {
+		log.Warnf("Failed to remove obsolete application-routing UDP firewall rule: %v", err)
 	}
 	return nil
 }

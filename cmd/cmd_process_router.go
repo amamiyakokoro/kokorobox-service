@@ -15,13 +15,13 @@ var processRouterCmd = &cobra.Command{
 
 var processRouterFirewallCmd = &cobra.Command{
 	Use:   "firewall",
-	Short: "Manage application-routing firewall rules",
+	Short: "Manage the Windows application-routing firewall",
 	Args:  cobra.NoArgs,
 }
 
 var processRouterFirewallEnsureCmd = &cobra.Command{
 	Use:   "ensure",
-	Short: "Create or repair application-routing firewall rules",
+	Short: "Create or repair the TCP relay firewall rule",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := processrouter.EnsureFirewallRules(processrouter.DefaultBinaryPath()); err != nil {
@@ -33,7 +33,7 @@ var processRouterFirewallEnsureCmd = &cobra.Command{
 
 var processRouterFirewallCheckCmd = &cobra.Command{
 	Use:   "check",
-	Short: "Verify application-routing firewall rules",
+	Short: "Verify the TCP relay firewall rule",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := processrouter.CheckFirewallRules(processrouter.DefaultBinaryPath()); err != nil {
@@ -45,7 +45,7 @@ var processRouterFirewallCheckCmd = &cobra.Command{
 
 var processRouterFirewallRemoveCmd = &cobra.Command{
 	Use:   "remove",
-	Short: "Remove application-routing firewall rules",
+	Short: "Remove managed application-routing firewall rules",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := processrouter.RemoveFirewallRules(); err != nil {

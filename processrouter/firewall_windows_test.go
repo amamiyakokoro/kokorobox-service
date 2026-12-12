@@ -10,19 +10,20 @@ import (
 	"github.com/amamiyakokoro/kokorobox-service/internal/winfirewall"
 )
 
-func TestFirewallPolicyIsScopedToTheRouterAndRelayPorts(t *testing.T) {
+func TestFirewallPolicyIsScopedToTheRouterAndTCPRelay(t *testing.T) {
 	path := "C:/Program Files/KokoroBox Service/process-router/kokorobox-process-router.exe"
 	rules := routerFirewallRules(path)
-	if len(rules) != 2 {
-		t.Fatal("expected two relay rules")
+	want := winfirewall.Rule{
+		Name: "KokoroBox Application Routing TCP Relay", Group: "KokoroBox Application Routing",
+		Application: path, Protocol: 6, LocalPorts: "34010", RemotePorts: "*",
+		LocalAddresses: "*", RemoteAddresses: "*", Direction: 1, Action: 1,
+		Profiles: winfirewall.AllProfiles, InterfaceTypes: "All", Enabled: true,
 	}
-	for i, rule := range rules {
-		if rule.Group != "KokoroBox Application Routing" || rule.Application != path || rule.Protocol != []int32{6, 17}[i] ||
-			rule.LocalPorts != []string{"34010", "34011"}[i] || rule.RemotePorts != "*" || rule.RemoteAddresses != "*" ||
-			rule.LocalAddresses != "*" || rule.Direction != 1 || rule.Action != 1 || rule.Profiles != winfirewall.AllProfiles ||
-			!rule.Enabled || rule.EdgeTraversal || rule.Service != "" {
-			t.Fatalf("unexpected relay scope: %+v", rule)
-		}
+	if len(rules) != 1 || rules[0] != want {
+		t.Fatalf("unexpected relay policy: %+v", rules)
+	}
+	if legacyUDPRelayRule != "KokoroBox Application Routing UDP Relay" {
+		t.Fatal("cleanup must use the old display name")
 	}
 }
 

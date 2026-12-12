@@ -15,12 +15,13 @@ import (
 
 type windowsFirewall struct{}
 
+const legacyUDPRelayRule = FirewallRuleGroup + " UDP Relay"
+
 func newProcessRouterFirewall() firewallController { return windowsFirewall{} }
 
 func routerFirewallRules(binaryPath string) []winfirewall.Rule {
 	return []winfirewall.Rule{
-		winfirewall.Inbound("KokoroBox Application Routing TCP Relay", FirewallRuleGroup, binaryPath, 6, strconv.Itoa(TCPRelayPort)),
-		winfirewall.Inbound("KokoroBox Application Routing UDP Relay", FirewallRuleGroup, binaryPath, 17, strconv.Itoa(UDPRelayPort)),
+		winfirewall.Inbound(FirewallRuleGroup+" TCP Relay", FirewallRuleGroup, binaryPath, 6, strconv.Itoa(TCPRelayPort)),
 	}
 }
 
@@ -40,8 +41,14 @@ func (windowsFirewall) Check(binaryPath string) error {
 
 func (windowsFirewall) Remove() error { return applyFirewall(winfirewall.Remove, "") }
 
+// RemoveLegacyUDPFirewallRule also runs on upgrades with routing disabled.
+// No router executable or TCP exception is required for this migration.
+func RemoveLegacyUDPFirewallRule() error {
+	return winfirewall.Apply(FirewallRuleGroup, nil, winfirewall.Remove, true, legacyUDPRelayRule)
+}
+
 func applyFirewall(mode winfirewall.Mode, binaryPath string) error {
-	if err := winfirewall.Apply(FirewallRuleGroup, routerFirewallRules(binaryPath), mode, true); err != nil {
+	if err := winfirewall.Apply(FirewallRuleGroup, routerFirewallRules(binaryPath), mode, true, legacyUDPRelayRule); err != nil {
 		return fmt.Errorf("manage application-routing firewall rules: %w", err)
 	}
 	return nil
