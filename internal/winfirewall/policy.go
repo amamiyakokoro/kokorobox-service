@@ -67,7 +67,7 @@ func matching(rules []Rule, name string) []Rule {
 	return result
 }
 
-func reconcile(store ruleStore, group string, desired []Rule, mode Mode, repairDuplicates bool) error {
+func reconcile(store ruleStore, group string, desired []Rule, mode Mode, repairDuplicates bool, retired ...string) error {
 	if mode != Ensure && mode != Check && mode != Remove {
 		return fmt.Errorf("invalid firewall operation")
 	}
@@ -88,44 +88,53 @@ func reconcile(store ruleStore, group string, desired []Rule, mode Mode, repairD
 			return fmt.Errorf("duplicate reserved firewall rule %q", want.Name)
 		}
 	}
-	// Removing a legacy group member must also preserve foreign rules sharing its name.
-	if mode == Remove {
-		for _, rule := range rules {
-			if !strings.EqualFold(rule.Group, group) {
-				continue
-			}
-			for _, other := range matching(rules, rule.Name) {
-				if !strings.EqualFold(other.Group, group) {
-					return fmt.Errorf("firewall rule %q belongs to another group", rule.Name)
-				}
+	// Restrict cleanup to explicitly managed names, even on uninstall. A
+	// user-created rule can share the group or the name of a retired rule.
+	shouldRemove := func(rule Rule) bool {
+		if !strings.EqualFold(rule.Group, group) {
+			return false
+		}
+		for _, name := range retired {
+			if strings.EqualFold(rule.Name, name) {
+				return true
 			}
 		}
+		return mode == Remove && len(matching(desired, rule.Name)) != 0
+	}
+	var obsolete []Rule
+	for _, rule := range rules {
+		if !shouldRemove(rule) {
+			continue
+		}
+		if mode == Check {
+			return fmt.Errorf("obsolete firewall rule %q is still present", rule.Name)
+		}
+		// COM Remove takes only a name, so a mixed group collision is unsafe.
+		for _, other := range matching(rules, rule.Name) {
+			if !strings.EqualFold(other.Group, group) {
+				return fmt.Errorf("firewall rule %q belongs to another group", rule.Name)
+			}
+		}
+		obsolete = append(obsolete, rule)
+	}
+	active := desired
+	if mode == Remove {
+		if len(obsolete) == 0 {
+			return nil
+		}
+		active = nil
 	}
 	if mode != Check {
 		if err := store.Modifiable(); err != nil {
 			return err
 		}
 	}
-	if mode == Remove {
-		for _, rule := range rules {
-			if strings.EqualFold(rule.Group, group) {
-				if err := store.Delete(rule.Name); err != nil {
-					return err
-				}
-			}
-		}
-		remaining, err := store.List()
-		if err != nil {
+	for _, rule := range obsolete {
+		if err := store.Delete(rule.Name); err != nil {
 			return err
 		}
-		for _, rule := range remaining {
-			if strings.EqualFold(rule.Group, group) {
-				return fmt.Errorf("firewall rule %q was not removed", rule.Name)
-			}
-		}
-		return nil
 	}
-	for _, want := range desired {
+	for _, want := range active {
 		found := matching(rules, want.Name)
 		if len(found) == 1 && sameRule(found[0], want) {
 			continue
@@ -148,7 +157,12 @@ func reconcile(store ruleStore, group string, desired []Rule, mode Mode, repairD
 	if err != nil {
 		return err
 	}
-	for _, want := range desired {
+	for _, rule := range actual {
+		if shouldRemove(rule) {
+			return fmt.Errorf("firewall rule %q was not removed", rule.Name)
+		}
+	}
+	for _, want := range active {
 		found := matching(actual, want.Name)
 		if len(found) != 1 || !sameRule(found[0], want) {
 			return fmt.Errorf("failed to verify firewall rule %q", want.Name)

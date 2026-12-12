@@ -82,7 +82,25 @@ func TestCOMAddsRepairsAndRemovesRealRules(t *testing.T) {
 	if err := Apply(group, desired, Check, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Apply(group, desired, Remove, true); err != nil {
+	// Upgrade from the old pair to the TCP rule. The first check must detect
+	// the obsolete rule without removing it, even when TCP is already valid.
+	tcp, retired := desired[:1], desired[1].Name
+	if err := Apply(group, tcp, Check, true, retired); err == nil {
+		t.Fatal("accepted obsolete UDP rule")
+	}
+	if err := Apply(group, desired, Check, true); err != nil {
+		t.Fatalf("check changed the existing rules: %v", err)
+	}
+	if err := Apply(group, tcp, Ensure, true, retired); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(group, tcp, Check, true, retired); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(group, desired, Check, true); err == nil {
+		t.Fatal("UDP rule still present after repair")
+	}
+	if err := Apply(group, tcp, Remove, true, retired); err != nil {
 		t.Fatal(err)
 	}
 }

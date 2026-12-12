@@ -2,6 +2,7 @@ package winfirewall
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -10,7 +11,7 @@ type memoryStore struct {
 	rules                              []Rule
 	writes                             int
 	modErr, listErr, addErr, deleteErr error
-	discardAdds                        bool
+	discardAdds, discardDeletes        bool
 }
 
 func (s *memoryStore) List() ([]Rule, error) { return append([]Rule(nil), s.rules...), s.listErr }
@@ -30,6 +31,9 @@ func (s *memoryStore) Delete(name string) error {
 	if s.deleteErr != nil {
 		return s.deleteErr
 	}
+	if s.discardDeletes {
+		return nil
+	}
 	for i, rule := range s.rules {
 		if strings.EqualFold(rule.Name, name) {
 			s.rules = append(s.rules[:i], s.rules[i+1:]...)
@@ -40,7 +44,7 @@ func (s *memoryStore) Delete(name string) error {
 }
 
 func testRules(path string) []Rule {
-	return []Rule{Inbound("test TCP", "test group", path, 6, "34010"), Inbound("test UDP", "test group", path, 17, "34011")}
+	return []Rule{Inbound("test TCP", "test group", path, 6, "8080"), Inbound("test UDP", "test group", path, 17, "5353")}
 }
 
 func TestReconcileCreatesRepairsAndRemovesOwnedRules(t *testing.T) {
@@ -76,7 +80,7 @@ func TestReconcileCreatesRepairsAndRemovesOwnedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.rules = append(store.rules, Inbound("legacy rule", "test group", "old.exe", 6, "80"))
-	if err := reconcile(store, "test group", desired, Remove, true); err != nil {
+	if err := reconcile(store, "test group", desired, Remove, true, "legacy rule"); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.rules) != 1 || store.rules[0].Group != "another group" {
@@ -186,13 +190,68 @@ func TestCheckAcceptsEquivalentWindowsRepresentations(t *testing.T) {
 	}
 }
 
-func TestRemoveProtectsForeignLegacyNameCollision(t *testing.T) {
+func TestReconcileProtectsForeignLegacyNameCollision(t *testing.T) {
 	desired := testRules("C:/core.exe")
-	store := &memoryStore{rules: []Rule{Inbound("legacy", "test group", "old.exe", 6, "80"), Inbound("legacy", "another group", "other.exe", 6, "80")}}
-	if err := reconcile(store, "test group", desired, Remove, true); err == nil {
-		t.Fatal("accepted foreign legacy name collision")
+	legacy := Inbound("legacy", "test group", "old.exe", 17, "5353")
+	foreign := Inbound("LEGACY", "another group", "other.exe", 17, "5353")
+	for _, mode := range []Mode{Check, Ensure, Remove} {
+		store := &memoryStore{rules: []Rule{desired[0], legacy, foreign}}
+		if err := reconcile(store, "test group", desired, mode, true, "legacy"); err == nil || store.writes != 0 {
+			t.Fatalf("mode %d: accepted a name collision or modified rules: %v, writes=%d", mode, err, store.writes)
+		}
 	}
-	if store.writes != 0 {
-		t.Fatal("removed foreign rule")
+}
+
+func TestReconcileRetiresUDPWithoutRewritingTCPOrUserRules(t *testing.T) {
+	rules := testRules("C:/router.exe")
+	tcp, udp := rules[0], rules[1]
+	udp.Application = "C:/old/router.exe"
+	udp.Group = "TEST GROUP"
+	custom := Inbound("my UDP", tcp.Group, udp.Application, 17, udp.LocalPorts)
+	store := &memoryStore{rules: []Rule{tcp, udp, custom, udp}}
+	if err := reconcile(store, tcp.Group, rules[:1], Check, true, udp.Name); err == nil || store.writes != 0 {
+		t.Fatal("check should request repair without modifying the old rules")
+	}
+	for _, mode := range []Mode{Ensure, Check, Ensure} {
+		if err := reconcile(store, tcp.Group, rules[:1], mode, true, udp.Name); err != nil {
+			t.Fatal(err)
+		}
+		if store.writes != 2 || !slices.Equal(store.rules, []Rule{tcp, custom}) {
+			t.Fatalf("unexpected policy after repair: %+v", store)
+		}
+	}
+	foreign := udp
+	foreign.Group = "user"
+	store.rules = append(store.rules, foreign)
+	for _, mode := range []Mode{Check, Ensure, Remove, Remove} {
+		if err := reconcile(store, tcp.Group, rules[:1], mode, true, udp.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.writes != 3 || !slices.Equal(store.rules, []Rule{custom, foreign}) {
+		t.Fatalf("uninstall changed unrelated rules: %+v", store)
+	}
+}
+
+func TestReconcileUpgradeOnlyRemovesRetiredRule(t *testing.T) {
+	rules := testRules("C:/old/router.exe")
+	tcp, udp := rules[0], rules[1]
+	for _, existing := range [][]Rule{nil, {tcp}, {udp}, {tcp, udp}} {
+		store := &memoryStore{rules: slices.Clone(existing)}
+		for range 2 {
+			if err := reconcile(store, tcp.Group, nil, Remove, true, udp.Name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := matching(existing, tcp.Name)
+		if !slices.Equal(store.rules, want) || store.writes != len(existing)-len(want) {
+			t.Fatalf("upgrade changed the wrong rules: started with %+v, got %+v", existing, store)
+		}
+	}
+	for mode, desired := range map[Mode][]Rule{Ensure: rules[:1], Remove: nil} {
+		store := &memoryStore{rules: slices.Clone(rules), discardDeletes: true}
+		if err := reconcile(store, tcp.Group, desired, mode, true, udp.Name); err == nil {
+			t.Fatalf("mode %d reported success despite an obsolete rule remaining", mode)
+		}
 	}
 }

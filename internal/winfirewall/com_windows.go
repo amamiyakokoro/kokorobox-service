@@ -17,11 +17,13 @@ var policyMu sync.Mutex
 
 // Apply calls INetFwPolicy2/INetFwRules directly. COM interfaces never escape
 // their initialized OS thread, and concurrent repairs are serialized.
-func Apply(group string, desired []Rule, mode Mode, repairDuplicates bool) error {
+// Check reports retired rules in group. Ensure deletes them and Remove also
+// deletes the named desired rules, leaving all other group members alone.
+func Apply(group string, desired []Rule, mode Mode, repairDuplicates bool, retired ...string) error {
 	policyMu.Lock()
 	defer policyMu.Unlock()
 	return withStore(group, desired, func(store *comStore) error {
-		return reconcile(store, group, desired, mode, repairDuplicates)
+		return reconcile(store, group, desired, mode, repairDuplicates, retired...)
 	})
 }
 
